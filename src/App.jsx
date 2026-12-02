@@ -71,7 +71,10 @@ import {
   Maximize2,
   Crop,
   Users,
-  TrendingUp
+  TrendingUp,
+  ChevronUp,
+  ChevronDown,
+  SlidersHorizontal
 } from 'lucide-react';
 import ImagePreProcessor from './ImagePreProcessor';
 import changelogData from './changelog.json';
@@ -99,8 +102,8 @@ const TEXT_TYPES = [
 const FALLBACK_MODEL_ORDER = [
   { id: 'gemini-3.8-flash', name: 'Gemini-3.8-Flash', requireConfirmation: false },
   { id: 'gemini-4-hydrogen', name: 'Gemini-4-Hydrogen', requireConfirmation: false },
-  { id: 'gemini-4-argon', name: 'Gemini-4-Argon', requireConfirmation: true },
   { id: 'gemini-4-neon', name: 'Gemini-4-Neon', requireConfirmation: true },
+  { id: 'gemini-4-argon', name: 'Gemini-4-Argon', requireConfirmation: true },
   { id: 'gemini-4-carbon', name: 'Gemini-4-Carbon', requireConfirmation: true },
 ];
 
@@ -1058,6 +1061,63 @@ const App = () => {
   const [isLoadingFile, setIsLoadingFile] = useState(false);
   const [viewingImage, setViewingImage] = useState(null); // State for Image Viewer
   const [modelPermissionModal, setModelPermissionModal] = useState(null);
+  const [modelOrderMode, setModelOrderMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem('essay_grader_model_mode');
+      return saved === 'custom' ? 'custom' : 'default';
+    } catch { return 'default'; }
+  });
+  const [customModelOrder, setCustomModelOrder] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('essay_grader_custom_models') || 'null');
+      if (Array.isArray(saved) && saved.length > 0) {
+        const defaultMap = new Map(FALLBACK_MODEL_ORDER.map(m => [m.id, m]));
+        const synced = saved
+          .filter(m => m && defaultMap.has(m.id))
+          .map(m => ({ ...defaultMap.get(m.id), requireConfirmation: Boolean(m.requireConfirmation) }));
+        FALLBACK_MODEL_ORDER.forEach(m => {
+          if (!synced.some(s => s.id === m.id)) synced.push({ ...m });
+        });
+        return synced;
+      }
+    } catch { /* ignore */ }
+    return FALLBACK_MODEL_ORDER.map(m => ({ ...m }));
+  });
+
+  const activeModelOrder = useMemo(
+    () => (modelOrderMode === 'custom' ? customModelOrder : FALLBACK_MODEL_ORDER),
+    [modelOrderMode, customModelOrder]
+  );
+  const activeModelOrderRef = useRef(activeModelOrder);
+  useEffect(() => { activeModelOrderRef.current = activeModelOrder; }, [activeModelOrder]);
+
+  useEffect(() => {
+    try { localStorage.setItem('essay_grader_model_mode', modelOrderMode); } catch { /* ignore */ }
+  }, [modelOrderMode]);
+
+  useEffect(() => {
+    try { localStorage.setItem('essay_grader_custom_models', JSON.stringify(customModelOrder)); } catch { /* ignore */ }
+  }, [customModelOrder]);
+
+  const moveCustomModel = (index, direction) => {
+    setCustomModelOrder(prev => {
+      const targetIdx = index + direction;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      [next[index], next[targetIdx]] = [next[targetIdx], next[index]];
+      return next;
+    });
+  };
+
+  const toggleCustomModelConfirm = (id) => {
+    setCustomModelOrder(prev => prev.map(m => m.id === id ? { ...m, requireConfirmation: !m.requireConfirmation } : m));
+  };
+
+  const resetCustomModelOrder = () => {
+    setCustomModelOrder(FALLBACK_MODEL_ORDER.map(m => ({ ...m })));
+    showToast("已重設為預設模型順序");
+  };
+
   const approvedModelsRef = useRef(new Set());
   const declinedModelsRef = useRef(new Set());
 
@@ -2063,7 +2123,7 @@ const App = () => {
       let usedModelId = "";
       let parsedData = null;
 
-      for (const model of FALLBACK_MODEL_ORDER) {
+      for (const model of activeModelOrderRef.current) {
         if (model.requireConfirmation) {
           if (!approvedModelsRef.current.has(model.id)) {
             if (declinedModelsRef.current.has(model.id)) {
@@ -2277,8 +2337,21 @@ const App = () => {
     if (completed.length === 0) return;
     setIsGeneratingSummary(true); 
     try {
-      const res = await callGeminiWithRetry(FALLBACK_MODEL_ORDER[0].id, { contents: [{ parts: [{ text: `請總結全班作文表現。份數：${completed.length}。題目：${essayTopic}` }] }] });
-      setClassAnalysis(res.candidates?.[0]?.content?.parts?.[0]?.text || "");
+      const summaryPayload = { contents: [{ parts: [{ text: `請總結全班作文表現。份數：${completed.length}。題目：${essayTopic}` }] }] };
+      const autoModels = activeModelOrderRef.current.filter(m => !m.requireConfirmation);
+      const summaryModels = autoModels.length > 0 ? autoModels : [activeModelOrderRef.current[0]];
+      for (const model of summaryModels) {
+        try {
+          const res = await callGeminiWithRetry(model.id, summaryPayload);
+          const summaryText = res.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (summaryText) {
+            setClassAnalysis(summaryText);
+            break;
+          }
+        } catch (err) {
+          console.warn(`Summary model ${model.name} failed, trying next...`);
+        }
+      }
     } catch (e) { console.error(e); } finally { setIsGeneratingSummary(false); }
   };
 
@@ -2457,26 +2530,94 @@ const App = () => {
             <div>
               <div className="flex items-center justify-between mb-2">
                 <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">AI 模型使用順序</label>
-                <span className="text-[10px] text-indigo-600 font-bold bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100">共 5 款</span>
+                <span className="text-[10px] text-indigo-600 font-bold bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100">共 {activeModelOrder.length} 款</span>
               </div>
+
+              {/* 模式切換：預設順序 vs 微調順序 */}
+              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl mb-2.5">
+                <button
+                  type="button"
+                  disabled={isProcessing}
+                  onClick={() => setModelOrderMode('default')}
+                  className={`py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50 ${modelOrderMode === 'default' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                >
+                  預設順序
+                </button>
+                <button
+                  type="button"
+                  disabled={isProcessing}
+                  onClick={() => setModelOrderMode('custom')}
+                  className={`py-1.5 rounded-lg text-[11px] font-bold transition-all flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 ${modelOrderMode === 'custom' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                >
+                  <SlidersHorizontal size={11} /> 微調順序
+                </button>
+              </div>
+
               <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3 space-y-1.5 text-xs">
-                {FALLBACK_MODEL_ORDER.map((m, idx) => (
-                  <div key={m.id} className="flex items-center justify-between py-0.5">
-                    <span className="flex items-center gap-2">
+                {activeModelOrder.map((m, idx) => (
+                  <div key={m.id} className="flex items-center justify-between gap-1.5 py-0.5">
+                    <span className="flex items-center gap-2 min-w-0">
                       <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${idx === 0 ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
                         {idx + 1}
                       </span>
                       <span className={`text-slate-700 font-medium truncate ${idx === 0 ? 'font-bold text-slate-900' : ''}`}>{m.name}</span>
                     </span>
-                    {m.requireConfirmation ? (
-                      <span className="text-[9px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded font-bold shrink-0">調用前詢問</span>
-                    ) : idx === 0 ? (
-                      <span className="text-[9px] bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded font-bold shrink-0">優先首選</span>
+
+                    {modelOrderMode === 'custom' ? (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isProcessing}
+                          onClick={() => toggleCustomModelConfirm(m.id)}
+                          title="點擊切換是否在調用前詢問"
+                          className={`text-[9px] px-1.5 py-0.5 rounded font-bold transition-colors cursor-pointer disabled:opacity-50 ${m.requireConfirmation ? 'bg-amber-100 text-amber-700 hover:bg-amber-200' : 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'}`}
+                        >
+                          {m.requireConfirmation ? '詢問' : '自動'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isProcessing || idx === 0}
+                          onClick={() => moveCustomModel(idx, -1)}
+                          title="上移順位"
+                          className="p-0.5 rounded bg-white border border-slate-200 text-slate-500 hover:text-indigo-600 hover:border-indigo-200 disabled:opacity-30 cursor-pointer"
+                        >
+                          <ChevronUp size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isProcessing || idx === activeModelOrder.length - 1}
+                          onClick={() => moveCustomModel(idx, 1)}
+                          title="下移順位"
+                          className="p-0.5 rounded bg-white border border-slate-200 text-slate-500 hover:text-indigo-600 hover:border-indigo-200 disabled:opacity-30 cursor-pointer"
+                        >
+                          <ChevronDown size={12} />
+                        </button>
+                      </div>
                     ) : (
-                      <span className="text-[9px] text-slate-400 font-medium shrink-0">備援</span>
+                      m.requireConfirmation ? (
+                        <span className="text-[9px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded font-bold shrink-0">調用前詢問</span>
+                      ) : idx === 0 ? (
+                        <span className="text-[9px] bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded font-bold shrink-0">優先首選</span>
+                      ) : (
+                        <span className="text-[9px] text-slate-400 font-medium shrink-0">備援</span>
+                      )
                     )}
                   </div>
                 ))}
+
+                {modelOrderMode === 'custom' && (
+                  <div className="pt-2 mt-1 border-t border-slate-200/70 flex items-center justify-between">
+                    <span className="text-[10px] text-slate-400">可調整順序與詢問設定</span>
+                    <button
+                      type="button"
+                      disabled={isProcessing}
+                      onClick={resetCustomModelOrder}
+                      className="text-[10px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-0.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <RotateCcw size={10} /> 重設預設
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -3000,7 +3141,7 @@ const App = () => {
               </h3>
               
               <p className="text-slate-600 mb-4 text-xs leading-relaxed text-left bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
-                前述的 Flash 系列模型（3.7 / 3.6 / 3.5）暫時無法連線或額度已達上限。系統即將調用備援模型清單中的最新模型：<strong className="text-indigo-600">{modelPermissionModal.model.name}</strong>。<br/><br/>
+                前順位模型暫時無法連線、額度已達上限或格式解析未通過。系統即將調用下一位備援模型：<strong className="text-indigo-600">{modelPermissionModal.model.name}</strong>。<br/><br/>
                 請問是否允許調用此模型繼續批改作業？
               </p>
 
