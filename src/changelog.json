@@ -1,6 +1,17 @@
 [
   {
-    "version": "#2baec78",
+    "version": "#cab03dc",
+    "date": "2026-12-19",
+    "title": "優化：新增 Gemini-Helium 模型、移除已停用的 Gemini-4-Argon 並重排調用順序",
+    "details": [
+      "新增最新發布的 Gemini-Helium（gemini-helium）模型，排於 Gemini-4-Hydrogen 之前作為第一備援",
+      "移除已於 2026/12/15 正式停用下架的 Gemini-4-Argon（gemini-4-argon），避免無效呼叫或被轉導高價計費",
+      "最新預設順序：3.8-Flash → Helium → 4-Hydrogen → 4-Neon（詢問）→ 4-Carbon（詢問）"
+    ],
+    "isBugFix": false
+  },
+  {
+    "version": "#cb7d7b9",
     "date": "2026-12-02",
     "title": "功能：新增 AI 模型「預設順序 / 微調順序」雙模式切換與順序最佳化",
     "details": [
