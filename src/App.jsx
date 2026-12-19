@@ -1927,20 +1927,28 @@ const App = () => {
         console.warn(`[Gemini API] ${modelId} 回應失敗 (${response.status}):`, errMsg);
 
         if (response.status === 400 && errMsg.toLowerCase().includes("api key")) {
-          throw new Error("Gemini API Key 無效，請確認 API Key 是否填寫正確。");
+          const fatalErr = new Error("Gemini API Key 無效，請確認 API Key 是否填寫正確。");
+          fatalErr.fatal = true;
+          throw fatalErr;
         }
         if (response.status === 403) {
-          throw new Error("Gemini API 權限不足或 API Key 已受限 (403)。");
+          const fatalErr = new Error("Gemini API 權限不足或 API Key 已受限 (403)。");
+          fatalErr.fatal = true;
+          throw fatalErr;
         }
         if (response.status !== 429 && response.status < 500) {
-          throw new Error(`API 請求錯誤 (${response.status}): ${errMsg}`);
+          const nonRetryErr = new Error(`API 請求錯誤 (${response.status}): ${errMsg}`);
+          nonRetryErr.nonRetryable = true;
+          throw nonRetryErr;
         }
       } catch (e) {
         if (e.name === 'AbortError' || stopRef.current || e.message === "使用者停止") throw new Error("使用者停止");
-        if (e.message.includes("API Key") || e.message.includes("403")) throw e;
+        if (e.fatal || e.nonRetryable || e.message.includes("API Key") || e.message.includes("403")) throw e;
         lastErrorMsg = e.message;
       }
-      await sleep(delay); delay *= 2;
+      if (i < retries - 1) {
+        await sleep(delay); delay *= 2;
+      }
     }
     throw new Error(lastErrorMsg || "API 調用失敗");
   };

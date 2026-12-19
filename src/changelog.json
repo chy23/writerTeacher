@@ -1,6 +1,6 @@
 [
   {
-    "version": "#cab03dc",
+    "version": "#decb261",
     "date": "2026-12-19",
     "title": "優化：新增 Gemini-Helium 模型、移除已停用的 Gemini-4-Argon 並重排調用順序",
     "details": [
